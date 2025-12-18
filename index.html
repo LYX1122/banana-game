@@ -1,0 +1,220 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>别动我的香蕉 - V1.2 安全加固版</title>
+    <style>
+        :root { --primary: #D81B60; --bg: #FFDEF2; }
+        body { margin: 0; background: var(--bg); font-family: sans-serif; height: 100vh; display: flex; flex-direction: column; align-items: center; overflow: hidden; }
+        #header { width: 100%; max-width: 400px; padding: 15px; display: flex; justify-content: space-around; font-weight: bold; color: var(--primary); }
+        #game-container { position: relative; width: 380px; height: 500px; background: #eef2ff; border-radius: 25px; border: 5px solid #FFF; box-shadow: 0 10px 30px rgba(0,0,0,0.1); }
+        .item { position: absolute; width: 60px; height: 60px; cursor: pointer; display: flex; align-items: center; justify-content: center; font-size: 35px; border-radius: 12px; background: #fff; box-shadow: 0 4px 8px rgba(0,0,0,0.1); transition: all 0.3s cubic-bezier(0.1, 0.7, 0.1, 1); user-select: none; }
+        .item.blocked { filter: brightness(0.5); pointer-events: none; }
+        #slot-bar { width: 380px; height: 80px; background: rgba(255,255,255,0.8); margin-top: 15px; border-radius: 15px; border: 3px solid #FFF; display: flex; align-items: center; padding: 0 10px; gap: 5px; position: relative; }
+        .tool-box { margin-top: 15px; display: flex; gap: 10px; }
+        .btn { padding: 8px 15px; border-radius: 20px; border: none; background: #fff; color: var(--primary); font-weight: bold; cursor: pointer; box-shadow: 0 4px 6px rgba(0,0,0,0.1); outline: none; }
+        .btn:focus { outline: none; } /* 彻底移除焦点虚线 */
+        #overlay { position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0,0,0,0.8); display: none; flex-direction: column; align-items: center; justify-content: center; z-index: 1000; color: white; }
+    </style>
+</head>
+<body>
+    <div id="header">
+        <span>关卡: <span id="lv">1</span></span>
+        <span>洗牌: <span id="sh-count">3</span></span>
+        <span>撤回: <span id="un-count">3</span></span>
+    </div>
+
+    <div id="game-container"><div id="field"></div></div>
+    <div id="slot-bar"></div>
+
+    <div class="tool-box">
+        <button class="btn" id="sh-btn" onclick="gm.shuffle()">✨ 洗牌</button>
+        <button class="btn" id="un-btn" onclick="gm.undo()">🔙 撤回</button>
+        <button class="btn" onclick="location.reload()">🔄 重开</button>
+    </div>
+
+    <div id="overlay">
+        <h1 style="font-size: 60px;">🏆</h1>
+        <h2>挑战成功！</h2>
+        <button class="btn" style="padding:15px 40px" onclick="gm.next()">下一关</button>
+    </div>
+
+    <script>
+        // 紧急热修复：全局拦截键盘事件，防止空格/回车误触
+        window.addEventListener('keydown', function(e) {
+            if(e.code === 'Space' || e.code === 'Enter') {
+                e.preventDefault();
+                return false;
+            }
+        }, true);
+
+        const EMOJIS = ['🍌', '🐔', '🍳', '🍆', '🍟', '🍩', '🥑', '🥨', '🍕', '🧁'];
+
+        class Game {
+            constructor() {
+                this.level = 1;
+                this.shuffles = 3;
+                this.undos = 3;
+                this.slots = [];
+                this.items = [];
+                this.undoStack = [];
+                this.init();
+            }
+
+            init() {
+                document.getElementById('lv').innerText = this.level;
+                this.updateToolUI();
+                this.spawn();
+            }
+
+            spawn() {
+                const field = document.getElementById('field');
+                field.innerHTML = '';
+                this.items = [];
+                this.slots = [];
+                this.renderSlots();
+
+                const k = Math.min(3 + Math.floor(this.level/2), EMOJIS.length);
+                const pairs = 4 + this.level; 
+                let list = [];
+                for(let i=0; i<pairs; i++) {
+                    const icon = EMOJIS[i % k];
+                    list.push(icon, icon, icon);
+                }
+                list.sort(() => Math.random() - 0.5);
+
+                list.forEach((type, i) => {
+                    const el = document.createElement('div');
+                    el.className = 'item';
+                    el.innerHTML = type;
+                    el.dataset.type = type;
+                    this.setPos(el, i);
+                    el.onclick = (e) => { e.preventDefault(); this.clickItem(el); };
+                    field.appendChild(el);
+                    this.items.push(el);
+                });
+                this.checkOverlap();
+            }
+
+            setPos(el, z) {
+                el.style.left = Math.random() * 310 + 5 + 'px';
+                el.style.top = Math.random() * 420 + 5 + 'px';
+                el.style.zIndex = z;
+                el.style.transform = `rotate(${Math.random()*40-20}deg)`;
+            }
+
+            checkOverlap() {
+                this.items.forEach((item, i) => {
+                    item.classList.remove('blocked');
+                    const r1 = item.getBoundingClientRect();
+                    for(let j = i + 1; j < this.items.length; j++) {
+                        const r2 = this.items[j].getBoundingClientRect();
+                        if(!(r1.right < r2.left || r1.left > r2.right || r1.bottom < r2.top || r1.top > r2.bottom)) {
+                            item.classList.add('blocked');
+                            break;
+                        }
+                    }
+                });
+            }
+
+            clickItem(el) {
+                if (this.slots.length >= 7 || el.classList.contains('blocked')) return;
+                
+                this.undoStack.push({el, pos:[el.style.left, el.style.top, el.style.zIndex, el.style.transform]});
+                this.items = this.items.filter(i => i !== el);
+                this.slots.push(el);
+                this.slots.sort((a,b) => a.dataset.type.localeCompare(b.dataset.type));
+                
+                this.renderSlots();
+                this.checkOverlap();
+                setTimeout(() => this.matchLogic(), 310);
+            }
+
+            renderSlots() {
+                const bar = document.getElementById('slot-bar');
+                bar.innerHTML = '';
+                this.slots.forEach((el, i) => {
+                    el.style.left = (15 + i * 50) + 'px';
+                    el.style.top = '10px';
+                    el.style.zIndex = 1000 + i;
+                    el.style.transform = 'rotate(0deg)';
+                    bar.appendChild(el);
+                });
+            }
+
+            matchLogic() {
+                const map = {};
+                this.slots.forEach(i => map[i.dataset.type] = (map[i.dataset.type] || 0) + 1);
+                
+                for(let type in map) {
+                    if(map[type] === 3) {
+                        const targets = this.slots.filter(i => i.dataset.type === type);
+                        this.slots = this.slots.filter(i => i.dataset.type !== type);
+                        targets.forEach(t => {
+                            t.style.transform = "scale(0)";
+                            setTimeout(() => t.remove(), 300);
+                        });
+                        setTimeout(() => this.renderSlots(), 300);
+                        
+                        if(this.items.length === 0 && this.slots.length === 0) {
+                            document.getElementById('overlay').style.display = 'flex';
+                        }
+                        return;
+                    }
+                }
+                
+                if(this.slots.length >= 7) {
+                    alert("游戏结束！槽位满啦！");
+                    location.reload();
+                }
+            }
+
+            shuffle() {
+                if(this.shuffles <= 0) return;
+                this.shuffles--;
+                this.items.forEach((item, i) => this.setPos(item, i));
+                this.checkOverlap();
+                this.updateToolUI();
+                document.activeElement.blur(); // 强制失焦
+            }
+
+            undo() {
+                if(this.undos <= 0 || this.undoStack.length === 0) return;
+                this.undos--;
+                const last = this.undoStack.pop();
+                this.slots = this.slots.filter(i => i !== last.el);
+                this.items.push(last.el);
+                
+                const field = document.getElementById('field');
+                last.el.style.left = last.pos[0];
+                last.el.style.top = last.pos[1];
+                last.el.style.zIndex = last.pos[2];
+                last.el.style.transform = last.pos[3];
+                last.el.classList.remove('blocked');
+                field.appendChild(last.el);
+                
+                this.renderSlots();
+                this.checkOverlap();
+                this.updateToolUI();
+                document.activeElement.blur(); // 强制失焦
+            }
+
+            updateToolUI() {
+                document.getElementById('sh-count').innerText = this.shuffles;
+                document.getElementById('un-count').innerText = this.undos;
+                document.getElementById('sh-btn').disabled = this.shuffles <= 0;
+                document.getElementById('un-btn').disabled = this.undos <= 0;
+            }
+
+            next() {
+                this.level++;
+                document.getElementById('overlay').style.display = 'none';
+                this.init();
+            }
+        }
+
+        const gm = new Game();
+    </script>
+</body>
+</html>
